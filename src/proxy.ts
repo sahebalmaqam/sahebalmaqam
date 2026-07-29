@@ -4,22 +4,29 @@ import { logger } from '@/shared/lib/logger';
 const ALLOWED_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 const MAX_BODY_BYTES = 16_000_000;
 
-function resolveTrustedHost(): string {
+function resolveTrustedHosts(): string[] {
   const raw = process.env.TRUSTED_HOST || process.env.VERCEL_URL || '';
-  if (!raw) return '';
-  try {
-    return new URL(raw.startsWith('http') ? raw : `https://${raw}`).hostname;
-  } catch {
-    if (process.env.NODE_ENV !== 'production') logger.warn('[proxy] failed to parse TRUSTED_HOST:', raw);
-    return raw.split('/')[0] || '';
-  }
+  if (!raw) return [];
+  return raw.split(',').map(entry => entry.trim()).filter(Boolean).flatMap(entry => {
+    try {
+      return [new URL(entry.startsWith('http') ? entry : `https://${entry}`).hostname];
+    } catch {
+      if (process.env.NODE_ENV !== 'production') logger.warn('[proxy] failed to parse TRUSTED_HOST entry:', entry);
+      const fallback = entry.split('/')[0] || '';
+      return fallback ? [fallback] : [];
+    }
+  });
 }
 
-const TRUSTED_HOST = resolveTrustedHost();
+const TRUSTED_HOSTS = resolveTrustedHosts();
+
+function isHostTrusted(hostname: string): boolean {
+  return TRUSTED_HOSTS.some(h => h === hostname);
+}
 
 function isAllowedOrigin(origin: string | null): boolean {
   if (!origin) return false;
-  if (!TRUSTED_HOST) {
+  if (!TRUSTED_HOSTS.length) {
     if (process.env.NODE_ENV !== 'production') {
       try {
         const hostname = new URL(origin).hostname;
@@ -32,7 +39,7 @@ function isAllowedOrigin(origin: string | null): boolean {
   }
   try {
     const hostname = new URL(origin).hostname;
-    if (hostname === TRUSTED_HOST) return true;
+    if (isHostTrusted(hostname)) return true;
     if (process.env.NODE_ENV !== 'production' && (hostname === 'localhost' || hostname === '127.0.0.1')) return true;
     return false;
   } catch {
@@ -43,7 +50,7 @@ function isAllowedOrigin(origin: string | null): boolean {
 
 function isAllowedReferer(referer: string | null): boolean {
   if (!referer) return false;
-  if (!TRUSTED_HOST) {
+  if (!TRUSTED_HOSTS.length) {
     if (process.env.NODE_ENV !== 'production') {
       try {
         const hostname = new URL(referer).hostname;
@@ -56,7 +63,7 @@ function isAllowedReferer(referer: string | null): boolean {
   }
   try {
     const hostname = new URL(referer).hostname;
-    if (hostname === TRUSTED_HOST) return true;
+    if (isHostTrusted(hostname)) return true;
     if (process.env.NODE_ENV !== 'production' && (hostname === 'localhost' || hostname === '127.0.0.1')) return true;
     return false;
   } catch {
@@ -79,7 +86,7 @@ export default function proxy(req: NextRequest) {
   }
 
   if (method === 'OPTIONS') {
-    if (!TRUSTED_HOST) {
+    if (!TRUSTED_HOSTS.length) {
       if (process.env.NODE_ENV !== 'production') {
         const devOrigin = req.headers.get('origin') || '';
         try {
@@ -113,7 +120,7 @@ export default function proxy(req: NextRequest) {
       );
     }
     const reqOrigin = req.headers.get('origin');
-    const allowedOrigin = reqOrigin && isAllowedOrigin(reqOrigin) ? reqOrigin : `https://${TRUSTED_HOST}`;
+    const allowedOrigin = reqOrigin && isAllowedOrigin(reqOrigin) ? reqOrigin : `https://${TRUSTED_HOSTS[0]}`;
     return new NextResponse(null, {
       status: 204,
       headers: {
