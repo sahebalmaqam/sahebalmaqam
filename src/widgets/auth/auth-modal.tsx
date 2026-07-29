@@ -76,9 +76,9 @@ export function AuthModal({ open, onOpenChange, initialMode = 'login', onSuccess
       }
       const payload =
         mode === 'login'
-          ? { email: formData.email, password: formData.password }
+          ? { mode: 'email' as const, email: formData.email, password: formData.password }
           : {
-              mode: 'email',
+              mode: 'email' as const,
               email: formData.email,
               password: formData.password,
               name: formData.name,
